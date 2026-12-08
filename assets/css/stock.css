@@ -1,0 +1,15 @@
+/* Phase 7 Step 3: Stock page - Overview filters, Adjust stock / Write-off form. Plain CSS, project colour variables, no external files. */
+.modes{display:inline-flex;margin:14px 0 4px;border:1px solid #cfd8c7;border-radius:10px;overflow:hidden;background:#fff}
+.modes button{background:none;color:var(--leaf);border-radius:0;border:0;padding:8px 16px}
+.modes button.on{background:var(--leaf);color:#fff}
+.chk{display:inline-flex;align-items:center;gap:6px;font-size:.9rem;color:#3a4a33;white-space:nowrap}
+.chk input{width:auto}
+.qrow{display:flex;gap:8px;align-items:center}.qrow input{flex:1;min-width:0}
+.static{padding:9px 12px;border-radius:10px;background:#f3f6ef;font-weight:600;color:var(--leaf)}
+.ainfo{margin:4px 0 0;font-size:.88rem;color:#4a5a43;min-height:1.2em}
+.ainfo .exp{color:var(--err);font-weight:700}
+.preview{margin-top:10px;padding:9px 12px;border-radius:10px;background:#eef5e9;color:#2f4a2c;font-size:.92rem}
+.preview.bad{background:#fdeaea;color:#8a1f1f}
+.preview b{font-variant-numeric:tabular-nums}
+@media (max-width:560px){.modes{display:flex;width:100%}.modes button{flex:1;padding:8px 6px}}
+@media print{.modes{display:none}}
