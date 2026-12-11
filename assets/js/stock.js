@@ -1,5 +1,5 @@
 // Stock page (Phase 7): Overview (stock by batch), History, Adjust stock / Write-off, and (dormant) expiry + low-stock alerts.
-// STEP 3: stock.html enables the Overview, History and Adjust tabs (window.STOCK_TABS). The "Expiry & low stock" tab stays switched off: that is Step 4.
+// STEP 4: stock.html enables all four tabs (window.STOCK_TABS): Overview, History, Adjust stock and Expiry & low stock (read-only lists from stock_alerts, which reuses the Reports rules).
 // Reads use the existing tables under their existing RLS. EVERY stock change goes through the database function adjust_stock() (owner / manager only,
 // reason required, expired batches cannot be increased, no negative stock, a request id makes a repeated submit harmless). No cost column is ever read.
 (() => {
@@ -408,22 +408,22 @@ async function loadAdjHist() {
     return `<tr><td>${fdt(r.created_at)}</td><td>${esc(r.products?.product_name || '—')}</td><td>${esc(bnames[r.batch_id] || '—')}</td><td><span class="b ${cls}">${lbl}</span></td><td class="rt ${q >= 0 ? 'up' : 'down'}">${q >= 0 ? '+' : '−'}${num(Math.abs(q))} ${esc(u)}</td><td class="rt">${num(r.previous_quantity)} ${esc(u)}</td><td class="rt">${num(r.new_quantity)} ${esc(u)}</td><td style="white-space:normal;min-width:160px">${esc(r.notes || '—')}</td><td>${esc(names[r.created_by] || '—')}</td></tr>`; }).join('');
 }
 
-// ---------- Alerts (later step: switched off in Step 1, see ENABLED) ----------
+// ---------- Alerts (Step 4): expired / expiring batches, low and out-of-stock products, alert settings. Read-only; "Write off" opens the Step 3 write-off form ----------
 async function loadAlerts() {
   const el = $$('s-alerts'); el.innerHTML = '<div class="sk" style="margin-top:14px"></div>';
   const { data, error } = await db.rpc('stock_alerts', { p_company: cid, p_limit: 200 });
-  if (error) { const f = fail(error, 'alerts'); el.innerHTML = `<div class="st"><h3>Unable to load alerts.</h3><p>${esc(f.auth ? f.text : 'Please check your connection and try again.')}</p><button id="aretry">Try again</button></div>`; return; }
+  if (error || !data || !data.counts) { const f = error ? fail(error, 'alerts') : {}; el.innerHTML = `<div class="st"><h3>Unable to load alerts.</h3><p>${esc(f.auth ? f.text : f.missing ? 'The database update for stock alerts has not been installed yet. Please ask your administrator to run the Step 4 SQL.' : 'Please check your connection and try again.')}</p><button id="aretry">Try again</button></div>`; return; }
   alerts = data; const c = data.counts, cost = data.show_cost;
-  const batchTable = (title, list, cls, writeoff) => `<div class="sec"><h3>${title} <span class="b ${cls}">${list.length}</span></h3>${list.length ? `<div class="tw"><table><thead><tr><th>Product</th><th>Batch</th><th>Expiry</th><th class="rt">Days</th><th class="rt">Quantity</th>${cost ? '<th class="rt">Cost value</th>' : ''}<th></th></tr></thead><tbody>
+  const batchTable = (title, list, cls, writeoff, total) => `<div class="sec"><h3>${title} <span class="b ${cls}">${total}</span></h3>${list.length ? `<div class="tw"><table><thead><tr><th>Product</th><th>Batch</th><th>Expiry</th><th class="rt">Days</th><th class="rt">Quantity</th>${cost ? '<th class="rt">Cost value</th>' : ''}<th></th></tr></thead><tbody>
     ${list.map((x, i) => `<tr><td><b>${esc(x.product_name)}</b></td><td>${esc(x.batch_number)}</td><td>${fdate(x.expiry_date)}</td><td class="rt ${x.days < 0 ? 'down' : ''}">${x.days < 0 ? 'expired ' + (-x.days) + ' d ago' : x.days === 0 ? 'today' : x.days + ' d'}</td><td class="rt">${num(x.quantity)} ${esc(x.unit)}</td>${cost ? `<td class="rt">${Number(x.cost) > 0 ? money(x.value) : '<span class="hint">cost not recorded</span>'}</td>` : ''}
       <td>${writeoff && canAdj() ? `<button class="ghost" data-wo="${i}">Write off</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
-    ${cost && list.some(x => !(Number(x.cost) > 0)) ? '<p class="hint">Batches with no recorded cost are not given a value.</p>' : ''}` : '<p class="hint">None.</p>'}</div>`;
-  const prodTable = (title, list, cls, low) => `<div class="sec"><h3>${title} <span class="b ${cls}">${list.length}</span></h3>${list.length ? `<div class="tw"><table><thead><tr><th>Product</th>${low ? '<th class="rt">In stock</th><th class="rt">Alert level</th>' : ''}</tr></thead><tbody>
-    ${list.map(x => `<tr><td><b>${esc(x.product_name)}</b></td>${low ? `<td class="rt">${num(x.quantity)} ${esc(x.unit)}</td><td class="rt">${num(x.threshold)} ${esc(x.unit)} <span class="hint">${x.uses_default ? '(shop default)' : '(product minimum)'}</span></td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<p class="hint">None.</p>'}</div>`;
+    ${cost && list.some(x => !(Number(x.cost) > 0)) ? '<p class="hint">Batches with no recorded cost are not given a value.</p>' : ''}${total > list.length ? `<p class="hint">Showing the first ${list.length} of ${total}.</p>` : ''}` : '<p class="hint">None.</p>'}</div>`;
+  const prodTable = (title, list, cls, low, total) => `<div class="sec"><h3>${title} <span class="b ${cls}">${total}</span></h3>${list.length ? `<div class="tw"><table><thead><tr><th>Product</th>${low ? '<th class="rt">In stock</th><th class="rt">Alert level</th>' : ''}</tr></thead><tbody>
+    ${list.map(x => `<tr><td><b>${esc(x.product_name)}</b></td>${low ? `<td class="rt">${num(x.quantity)} ${esc(x.unit)}</td><td class="rt">${num(x.threshold)} ${esc(x.unit)} <span class="hint">${x.uses_default ? '(shop default)' : '(product minimum)'}</span></td>` : ''}</tr>`).join('')}</tbody></table></div>${total > list.length ? `<p class="hint">Showing the first ${list.length} of ${total}.</p>` : ''}` : '<p class="hint">None.</p>'}</div>`;
   const known = l => l.reduce((a, x) => a + (Number(x.cost) > 0 ? Number(x.value) : 0), 0);
   el.innerHTML = `<div class="cards s5" style="margin-top:14px">${[['Expired batches', c.expired], ['Expiring within ' + data.expiry_days + ' days', c.expiring_soon], ['Low stock', c.low], ['Out of stock', c.out]].map(([k, v]) => `<div class="card"><small>${k}</small><b>${v}</b></div>`).join('')}
       ${cost ? `<div class="card"><small>Expired + expiring (known cost)</small><b>${money(known(data.expired) + known(data.expiring_soon))}</b></div>` : ''}</div>
-    ${batchTable('Expired stock', data.expired, 'out', true)}${batchTable('Expiring soon', data.expiring_soon, 'low', false)}${prodTable('Low stock', data.low, 'low', true)}${prodTable('Out of stock', data.out, 'out', false)}
+    ${batchTable('Expired stock', data.expired, 'out', true, c.expired)}${batchTable('Expiring soon', data.expiring_soon, 'low', false, c.expiring_soon)}${prodTable('Low stock', data.low, 'low', true, c.low)}${prodTable('Out of stock', data.out, 'out', false, c.out)}
     <div class="sec card2"><h3>Alert settings</h3><p class="hint">A product uses its own minimum stock. If that is 0, the shop default below applies (0 = no default). “Expiring soon” looks this many days ahead.</p>
       ${isOwner() ? `<div class="g"><div><label for="slow">Shop default low-stock level</label><input id="slow" type="number" min="0" step="1" value="${data.low_default}"></div><div><label for="sexp">Expiry warning (days)</label><input id="sexp" type="number" min="1" max="365" step="1" value="${data.expiry_days}"></div></div><div class="acts-row"><button id="ssave" type="button">Save settings</button></div>`
         : `<p>Shop default low-stock level: <b>${data.low_default}</b> · Expiry warning: <b>${data.expiry_days} days</b>. Only the owner can change these.</p>`}</div>`;
@@ -431,7 +431,7 @@ async function loadAlerts() {
 async function saveSettings() {
   if (!isOwner() || busy) return;
   const low = Number($$('slow').value), exp = Number($$('sexp').value);
-  if (!Number.isInteger(low) || low < 0 || low > 100000) return T.toast('Low-stock level must be a whole number, 0 or more.', false);
+  if ($$('slow').value.trim() === '' || !Number.isInteger(low) || low < 0 || low > 100000) return T.toast('Low-stock level must be a whole number, 0 or more.', false);
   if (!Number.isInteger(exp) || exp < 1 || exp > 365) return T.toast('Expiry warning must be between 1 and 365 days.', false);
   busy = true;
   try {
@@ -455,7 +455,7 @@ function wire() {
   $$('s-hist').onclick = e => { if (e.target.id === 'pclear') { prod = null; renderProdChip(); reload(); } if (e.target.id === 'hretry') loadHist(); };
   wireOverview(); wireAdjust();
   const al = $$('s-alerts');
-  al.onclick = e => { if (e.target.id === 'ssave') saveSettings(); if (e.target.id === 'aretry') loadAlerts(); const w = e.target.closest('[data-wo]'); if (w) startWriteOff(alerts.expired[+w.dataset.wo]); };      // (dormant: the alerts tab is off in Step 3)
+  al.onclick = e => { if (e.target.id === 'ssave') saveSettings(); if (e.target.id === 'aretry') loadAlerts(); const w = e.target.closest('[data-wo]'); if (w) startWriteOff(alerts.expired[+w.dataset.wo]); };
   $$('out').onclick = async e => { e.preventDefault(); await db.auth.signOut(); location.replace('login.html'); };
   db.auth.onAuthStateChange(evt => { if (evt === 'SIGNED_OUT') location.replace('login.html'); });
 }

@@ -56,13 +56,14 @@ const friendly=e=>{const m=(e?.message||'')+(e?.details||'');if(MSG[e?.message])
   if(/Failed to fetch|network/i.test(m))return 'Network problem. Check your connection.';return 'Something went wrong. Please try again.'};
 const canWrite=()=>['owner','manager'].includes(role);
 const fmt=n=>'₹'+Number(n).toLocaleString('en-IN');
+let lowDef=10; // shop default low-stock level (company_settings.low_stock_threshold): the same rule the Reports use. 10 if it cannot be read.
 
 async function init(){
   const{data:{session}}=await sb.auth.getSession();if(!session)return location.replace('login.html');
   const{data:m,error}=await sb.from('company_members').select('company_id,role,companies(name)').eq('user_id',session.user.id).limit(1);
   if(error||!m.length)return location.replace('login.html');
   cid=m[0].company_id;role=m[0].role;$('who').textContent=m[0].companies.name+' · '+role;$('add').hidden=!canWrite();
-  await loadCats();stats();load();partyStats();salesStats();financeStats();
+  await loadCats();await loadLowDef();stats();load();partyStats();salesStats();financeStats();
 }
 async function loadCats(){
   let{data}=await sb.from('categories').select('id,name').eq('company_id',cid).eq('status','active').order('name');
@@ -74,9 +75,18 @@ async function loadCats(){
   const o=data.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
   $('cat').innerHTML=o;$('fc').innerHTML='<option value="">All categories</option>'+o;
 }
+async function loadLowDef(){ // Step 4: a failure here must never stop the page
+  try{const{data}=await sb.from('company_settings').select('low_stock_threshold').eq('company_id',cid).maybeSingle();
+  if(data&&data.low_stock_threshold!=null)lowDef=Math.max(0,Number(data.low_stock_threshold))}catch(e){console.warn('low-stock default unavailable',e)}
+}
 async function stats(){
   const{data,error}=await sb.rpc('dashboard_stats',{p_company:cid});if(error)return toast(friendly(error),false);
-  const c=[['Products',data.products],['Categories',data.categories],['Low stock',data.low_stock],['Out of stock',data.out_of_stock],['Expiring batches',data.expiring],['Stock value',fmt(data.stock_value)]];
+  const c=[['Products',data.products],['Categories',data.categories],['Low stock',data.low_stock],['Out of stock',data.out_of_stock]];
+  // Step 4: expired and expiring soon are two cards. A database that has not been updated yet only sends "expiring": then the old single card is shown.
+  if('expired' in data)c.push(['Expired batches',data.expired],['Expiring soon ('+data.expiry_days+' days)',data.expiring_soon]);else c.push(['Expiring batches',data.expiring]);
+  // Stock value is calculated from batch cost and is for owner / manager only. An older database does not say, so then the role decides.
+  const showValue='show_stock_value' in data?data.show_stock_value===true:canWrite();
+  if(showValue&&data.stock_value!=null)c.push(['Stock value',fmt(data.stock_value)]);
   $('cards').innerHTML=c.map(([k,v])=>`<div class="card"><small>${k}</small><b>${esc(v)}</b></div>`).join('');
 }
 async function salesStats(){ // Phase 5: today's sales, bills, received, pending + 5 most recent invoices; failure here must never affect Products
@@ -117,7 +127,7 @@ async function load(){
   $('prev').disabled=page===0;$('next').disabled=(page+1)*PAGE>=total;
   $('rows').innerHTML=data.length?data.map(p=>{
     const qty=Number(p.inventory?.[0]?.quantity??p.inventory?.quantity??0);
-    const st=!p.is_active?['arc','Archived']:qty===0?['out','Out of stock']:qty<=p.minimum_stock?['low','Low stock']:['in','In stock'];
+    const st=!p.is_active?['arc','Archived']:qty===0?['out','Out of stock']:qty<=(Number(p.minimum_stock)>0?Number(p.minimum_stock):lowDef)?['low','Low stock']:['in','In stock'];
     return `<tr><td><b>${esc(p.product_name)}</b></td><td>${esc(p.product_code||'')} ${p.sku?'/ '+esc(p.sku):''}</td><td>${esc(p.categories?.name)}</td><td>${esc(p.brand||'')}</td><td>${esc(p.unit)}</td><td>${fmt(p.purchase_price)}</td><td>${fmt(p.selling_price)}</td><td>${qty} ${esc(p.unit)}</td><td><span class="b ${st[0]}">${st[1]}</span></td>
     <td>${canWrite()?`<button class="ghost" data-a="${p.id}" data-on="${p.is_active}">${p.is_active?'Archive':'Restore'}</button>`:''}</td></tr>`}).join(''):'<tr><td colspan="10">No products found.</td></tr>';
 }
